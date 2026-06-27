@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OS Agent</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Space+Grotesk:wght@300;400;500;600&display=swap"
+        rel="stylesheet">
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        :root {
+            --bg: #080b12;
+            --bg2: #0d1117;
+            --bg3: #131920;
+            --border: rgba(255, 255, 255, 0.06);
+            --border2: rgba(255, 255, 255, 0.12);
+            --text: #e6edf3;
+            --muted: #7d8590;
+            --green: #3fb950;
+            --yellow: #d29922;
+            --orange: #f0883e;
+            --red: #f85149;
+            --blue: #58a6ff;
+            --purple: #bc8cff;
+            --cyan: #39c5cf;
+            --mono: 'JetBrains Mono', monospace;
+            --sans: 'Space Grotesk', sans-serif;
+        }
+
+        html {
+            font-size: 14px;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--sans);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* Scanline texture */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: repeating-linear-gradient(0deg,
+                    transparent,
+                    transparent 2px,
+                    rgba(0, 0, 0, 0.03) 2px,
+                    rgba(0, 0, 0, 0.03) 4px);
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        /* ── Layout ── */
+        .shell {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 1.5rem 2rem;
+        }
+
+        /* ── Header ── */
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-bottom: 1.5rem;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 1.5rem;
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .logo {
+            font-family: var(--mono);
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: var(--cyan);
+            letter-spacing: 0.05em;
+        }
+
+        .logo span {
+            color: var(--muted);
+            font-weight: 300;
+        }
+
+        .status-pill {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            background: rgba(63, 185, 80, 0.1);
+            border: 1px solid rgba(63, 185, 80, 0.25);
+            color: var(--green);
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            padding: 0.25rem 0.7rem;
+            border-radius: 20px;
+            letter-spacing: 0.05em;
+        }
+
+        .dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--green);
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+                transform: scale(1);
+            }
+
+            50% {
+                opacity: 0.4;
+                transform: scale(0.8);
+            }
+        }
+
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        #last-update {
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            color: var(--muted);
+        }
+
+        /* ── Metric cards ── */
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .metric-card {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.2rem 1.4rem;
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.3s;
+        }
+
+        .metric-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: var(--accent-color, var(--blue));
+            opacity: 0.6;
+        }
+
+        .metric-card[data-status="warning"] {
+            border-color: rgba(210, 153, 34, 0.3);
+            --accent-color: var(--yellow);
+        }
+
+        .metric-card[data-status="critical"] {
+            border-color: rgba(248, 81, 73, 0.3);
+            --accent-color: var(--red);
+        }
+
+        .metric-card[data-status="normal"] {
+            border-color: var(--border);
+        }
+
+        .metric-label {
+            font-family: var(--mono);
+            font-size: 0.68rem;
+            color: var(--muted);
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            margin-bottom: 0.6rem;
+        }
+
+        .metric-value {
+            font-family: var(--mono);
+            font-size: 2.4rem;
+            font-weight: 700;
+            line-height: 1;
+            transition: color 0.4s;
+        }
+
+        .metric-value.normal {
+            color: var(--text);
+        }
+
+        .metric-value.warning {
+            color: var(--yellow);
+        }
+
+        .metric-value.critical {
+            color: var(--red);
+        }
+
+        .metric-sub {
+            font-size: 0.72rem;
+            color: var(--muted);
+            margin-top: 0.4rem;
+            font-family: var(--mono);
+        }
+
+        .metric-bar {
+            height: 3px;
+            background: var(--border);
+            border-radius: 2px;
+            margin-top: 0.8rem;
+            overflow: hidden;
+        }
+
+        .metric-bar-fill {
+            height: 100%;
+            border-radius: 2px;
+            transition: width 0.8s ease, background 0.4s;
+        }
+
+        /* ── Section headers ── */
+        .section-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1rem;
+        }
+
+        .section-title {
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            color: var(--muted);
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .section-title::before {
+            content: '//';
+            color: var(--cyan);
+            font-weight: 700;
+        }
+
+        /* ── Chart ── */
+        .chart-card {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.2rem 1.4rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .chart-wrap {
+            height: 220px;
+            margin-top: 1rem;
+        }
+
+        /* ── Two column layout ── */
+        .two-col {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        /* ── Anomaly feed ── */
+        .panel {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.2rem 1.4rem;
+        }
+
+        .anomaly-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            margin-top: 1rem;
+        }
+
+        .anomaly-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.7rem;
+            padding: 0.6rem 0.8rem;
+            background: var(--bg3);
+            border-radius: 8px;
+            border-left: 3px solid;
+            font-size: 0.82rem;
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-8px);
+            }
+
+            to {
+                opacity: 1;
+                transform: none;
+            }
+        }
+
+        .anomaly-item.critical {
+            border-color: var(--red);
+        }
+
+        .anomaly-item.high {
+            border-color: var(--orange);
+        }
+
+        .anomaly-item.medium {
+            border-color: var(--yellow);
+        }
+
+        .anomaly-item.low {
+            border-color: var(--blue);
+        }
+
+        .anomaly-time {
+            font-family: var(--mono);
+            color: var(--muted);
+            font-size: 0.7rem;
+            white-space: nowrap;
+        }
+
+        .anomaly-metric {
+            color: var(--text);
+            font-weight: 500;
+        }
+
+        .anomaly-val {
+            font-family: var(--mono);
+            font-size: 0.78rem;
+            margin-top: 0.1rem;
+        }
+
+        .anomaly-val.critical {
+            color: var(--red);
+        }
+
+        .anomaly-val.high {
+            color: var(--orange);
+        }
+
+        .anomaly-val.medium {
+            color: var(--yellow);
+        }
+
+        .anomaly-val.low {
+            color: var(--blue);
+        }
+
+        .empty-state {
+            color: var(--muted);
+            font-size: 0.82rem;
+            font-family: var(--mono);
+            padding: 1rem 0;
+            text-align: center;
+        }
+
+        /* ── Forecast panel ── */
+        .forecast-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+            margin-top: 1rem;
+        }
+
+        .forecast-item {
+            padding: 0.7rem 0.9rem;
+            background: var(--bg3);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+
+        .forecast-name {
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            color: var(--muted);
+            width: 38px;
+        }
+
+        .forecast-values {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+            flex: 1;
+        }
+
+        .forecast-num {
+            font-family: var(--mono);
+            font-size: 0.85rem;
+        }
+
+        .forecast-arrow {
+            color: var(--muted);
+            font-size: 0.7rem;
+        }
+
+        .forecast-trend {
+            font-size: 0.9rem;
+        }
+
+        .forecast-alert {
+            font-family: var(--mono);
+            font-size: 0.68rem;
+            padding: 0.15rem 0.5rem;
+            border-radius: 4px;
+            white-space: nowrap;
+        }
+
+        .forecast-alert.critical {
+            background: rgba(248, 81, 73, 0.15);
+            color: var(--red);
+        }
+
+        .forecast-alert.warning {
+            background: rgba(210, 153, 34, 0.15);
+            color: var(--yellow);
+        }
+
+        .forecast-alert.normal {
+            background: rgba(63, 185, 80, 0.1);
+            color: var(--green);
+        }
+
+        /* ── Process table ── */
+        .process-section {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.2rem 1.4rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .proc-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1rem;
+        }
+
+        .proc-table th {
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            text-align: left;
+            padding: 0 0.8rem 0.6rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .proc-table td {
+            padding: 0.5rem 0.8rem;
+            font-family: var(--mono);
+            font-size: 0.8rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .proc-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .proc-table tr:hover td {
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        .proc-name {
+            color: var(--text);
+            max-width: 180px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .proc-pid {
+            color: var(--muted);
+        }
+
+        .proc-cpu {
+            color: var(--blue);
+        }
+
+        .proc-ram {
+            color: var(--purple);
+        }
+
+        /* ── Agent log ── */
+        .agent-section {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.2rem 1.4rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .agent-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            margin-top: 1rem;
+        }
+
+        .agent-item {
+            background: var(--bg3);
+            border-radius: 8px;
+            padding: 0.7rem 1rem;
+            border: 1px solid var(--border);
+            cursor: pointer;
+            transition: border-color 0.2s;
+        }
+
+        .agent-item:hover {
+            border-color: var(--border2);
+        }
+
+        .agent-item-header {
+            display: flex;
+            align-items: center;
+            gap: 0.7rem;
+            font-size: 0.82rem;
+        }
+
+        .agent-time {
+            font-family: var(--mono);
+            color: var(--muted);
+            font-size: 0.7rem;
+        }
+
+        .agent-name {
+            color: var(--cyan);
+            font-weight: 500;
+        }
+
+        .agent-action-text {
+            color: var(--text);
+            flex: 1;
+        }
+
+        .tier-badge {
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            padding: 0.1rem 0.45rem;
+            border-radius: 4px;
+            margin-left: auto;
+        }
+
+        .tier-1 {
+            background: rgba(63, 185, 80, 0.15);
+            color: var(--green);
+        }
+
+        .tier-2 {
+            background: rgba(240, 136, 62, 0.15);
+            color: var(--orange);
+        }
+
+        .tier-3 {
+            background: rgba(248, 81, 73, 0.15);
+            color: var(--red);
+        }
+
+        .agent-detail {
+            display: none;
+            margin-top: 0.6rem;
+            padding-top: 0.6rem;
+            border-top: 1px solid var(--border);
+            font-size: 0.78rem;
+            color: var(--muted);
+            line-height: 1.6;
+        }
+
+        .agent-item.open .agent-detail {
+            display: block;
+        }
+
+        .agent-item.open {
+            border-color: rgba(57, 197, 207, 0.2);
+        }
+
+        /* ── Controls ── */
+        .controls-section {
+            background: var(--bg2);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.2rem 1.4rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .controls-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 0.8rem;
+            margin-top: 1rem;
+        }
+
+        .ctrl-btn {
+            background: var(--bg3);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-family: var(--mono);
+            font-size: 0.78rem;
+            padding: 0.7rem 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.15s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            letter-spacing: 0.03em;
+        }
+
+        .ctrl-btn:hover {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: var(--border2);
+        }
+
+        .ctrl-btn:active {
+            transform: scale(0.97);
+        }
+
+        .ctrl-btn.loading {
+            opacity: 0.6;
+            pointer-events: none;
+        }
+
+        #toast {
+            position: fixed;
+            bottom: 2rem;
+            right: 2rem;
+            background: var(--bg2);
+            border: 1px solid var(--border2);
+            border-radius: 10px;
+            padding: 0.8rem 1.2rem;
+            font-family: var(--mono);
+            font-size: 0.8rem;
+            color: var(--text);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+            opacity: 0;
+            transform: translateY(8px);
+            transition: opacity 0.3s, transform 0.3s;
+            z-index: 1000;
+            max-width: 360px;
+        }
+
+        #toast.show {
+            opacity: 1;
+            transform: none;
+        }
+
+        #toast.success {
+            border-color: rgba(63, 185, 80, 0.4);
+            color: var(--green);
+        }
+
+        #toast.error {
+            border-color: rgba(248, 81, 73, 0.4);
+            color: var(--red);
+        }
+
+        /* ── Footer ── */
+        .footer {
+            text-align: center;
+            font-family: var(--mono);
+            font-size: 0.68rem;
+            color: var(--muted);
+            padding: 1rem 0 0.5rem;
+            border-top: 1px solid var(--border);
+            opacity: 0.6;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="shell">
+
+        <!-- Header -->
+        <header class="header">
+            <div class="header-left">
+                <div class="logo">OS<span>/</span>AGENT</div>
+                <div class="status-pill">
+                    <div class="dot"></div>
+                    MONITORING
+                </div>
+            </div>
+            <div class="header-right">
+                <span id="last-update"
+                    style="font-family:var(--mono);font-size:0.72rem;color:var(--muted)">--:--:--</span>
+            </div>
+        </header>
+
+        <!-- Metric Cards -->
+        <div class="metrics-grid">
+            <div class="metric-card" id="card-cpu">
+                <div class="metric-label">CPU USAGE</div>
+                <div class="metric-value normal" id="val-cpu">--</div>
+                <div class="metric-sub" id="sub-cpu">12 cores</div>
+                <div class="metric-bar">
+                    <div class="metric-bar-fill" id="bar-cpu" style="width:0%;background:var(--blue)"></div>
+                </div>
+            </div>
+            <div class="metric-card" id="card-ram">
+                <div class="metric-label">RAM USAGE</div>
+                <div class="metric-value normal" id="val-ram">--</div>
+                <div class="metric-sub" id="sub-ram">-- GB free</div>
+                <div class="metric-bar">
+                    <div class="metric-bar-fill" id="bar-ram" style="width:0%;background:var(--purple)"></div>
+                </div>
+            </div>
+            <div class="metric-card" id="card-disk">
+                <div class="metric-label">DISK USAGE</div>
+                <div class="metric-value normal" id="val-disk">--</div>
+                <div class="metric-sub" id="sub-disk">-- GB free</div>
+                <div class="metric-bar">
+                    <div class="metric-bar-fill" id="bar-disk" style="width:0%;background:var(--orange)"></div>
+                </div>
+            </div>
+            <div class="metric-card" id="card-swap">
+                <div class="metric-label">SWAP USAGE</div>
+                <div class="metric-value normal" id="val-swap">--</div>
+                <div class="metric-sub" id="sub-swap">virtual memory</div>
+                <div class="metric-bar">
+                    <div class="metric-bar-fill" id="bar-swap" style="width:0%;background:var(--cyan)"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Chart -->
+        <div class="chart-card">
+            <div class="section-header">
+                <div class="section-title">HISTORY — LAST 2 HOURS</div>
+                <span style="font-family:var(--mono);font-size:0.7rem;color:var(--muted)" id="chart-count">-- data
+                    points</span>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="historyChart"></canvas>
+            </div>
+        </div>
+
+        <!-- Anomalies + Forecast -->
+        <div class="two-col">
+            <div class="panel">
+                <div class="section-header">
+                    <div class="section-title">ANOMALY FEED</div>
+                    <span id="anomaly-count" style="font-family:var(--mono);font-size:0.7rem;color:var(--muted)">0 in
+                        24h</span>
+                </div>
+                <div class="anomaly-list" id="anomaly-list">
+                    <div class="empty-state">No anomalies yet</div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="section-header">
+                    <div class="section-title">30-MIN FORECAST</div>
+                    <span style="font-family:var(--mono);font-size:0.7rem;color:var(--muted)">Prophet model</span>
+                </div>
+                <div class="forecast-list" id="forecast-list">
+                    <div class="empty-state">Start main.py to see forecasts</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Process Table -->
+        <div class="process-section">
+            <div class="section-header">
+                <div class="section-title">TOP PROCESSES</div>
+                <span style="font-family:var(--mono);font-size:0.7rem;color:var(--muted)">by RAM usage · live</span>
+            </div>
+            <table class="proc-table">
+                <thead>
+                    <tr>
+                        <th>Process</th>
+                        <th>PID</th>
+                        <th>CPU %</th>
+                        <th>RAM (MB)</th>
+                    </tr>
+                </thead>
+                <tbody id="proc-body">
+                    <tr>
+                        <td colspan="4"
+                            style="color:var(--muted);text-align:center;font-family:var(--mono);font-size:0.78rem;padding:1rem">
+                            Loading...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Agent Log -->
+        <div class="agent-section">
+            <div class="section-header">
+                <div class="section-title">AGENT ACTIVITY LOG</div>
+                <span style="font-family:var(--mono);font-size:0.7rem;color:var(--muted)">click to expand</span>
+            </div>
+            <div class="agent-list" id="agent-list">
+                <div class="empty-state">Agent actions appear here when the crew activates</div>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="controls-section">
+            <div class="section-title">MANUAL CONTROLS</div>
+            <div class="controls-grid">
+                <button class="ctrl-btn" onclick="runAction('clean-temp', this)">
+                    🧹 Clean Temp
+                </button>
+                <button class="ctrl-btn" onclick="runAction('free-cache', this)">
+                    💾 Free Cache
+                </button>
+                <button class="ctrl-btn" onclick="refreshAll()">
+                    ↻ Refresh Now
+                </button>
+                <button class="ctrl-btn" onclick="showStats()">
+                    📊 DB Stats
+                </button>
+            </div>
+            <div id="stats-panel"
+                style="display:none;margin-top:1rem;padding:0.8rem;background:var(--bg3);border-radius:8px;font-family:var(--mono);font-size:0.78rem;color:var(--muted)">
+            </div>
+        </div>
+
+        <div class="footer">
+            OS AGENT · AI-powered system optimization · partial updates every 5s
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast"></div>
+
+    <script>
+        const API = 'http://localhost:8000';
+        let chart = null;
+        let statsVisible = false;
+
+        // ── Toast ──────────────────────────────────────────────
+        function toast(msg, type = 'success') {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.className = 'show ' + type;
+            clearTimeout(el._t);
+            el._t = setTimeout(() => el.className = '', 3000);
+        }
+
+        // ── Status color ───────────────────────────────────────
+        function statusClass(val, metric) {
+            const t = { cpu: [75, 90], ram: [87, 92], disk: [90, 99], swap: [40, 70] };
+            const [w, c] = t[metric] || [75, 90];
+            if (val >= c) return 'critical';
+            if (val >= w) return 'warning';
+            return 'normal';
+        }
+
+        function barColor(metric) {
+            return { cpu: 'var(--blue)', ram: 'var(--purple)', disk: 'var(--orange)', swap: 'var(--cyan)' }[metric];
+        }
+
+        // ── Update metric card ──────────────────────────────────
+        function updateCard(metric, value, sub) {
+            const cls = statusClass(value, metric);
+            const valEl = document.getElementById('val-' + metric);
+            const barEl = document.getElementById('bar-' + metric);
+            const cardEl = document.getElementById('card-' + metric);
+            const subEl = document.getElementById('sub-' + metric);
+
+            valEl.textContent = value.toFixed(1) + '%';
+            valEl.className = 'metric-value ' + cls;
+            barEl.style.width = Math.min(value, 100) + '%';
+            barEl.style.background = cls === 'critical' ? 'var(--red)' :
+                cls === 'warning' ? 'var(--yellow)' :
+                    barColor(metric);
+            cardEl.dataset.status = cls;
+            if (sub) subEl.textContent = sub;
+        }
+
+        // ── Fetch status (every 5s) ────────────────────────────
+        async function updateStatus() {
+            try {
+                const d = await fetch(API + '/api/status').then(r => r.json());
+                updateCard('cpu', d.cpu, '12 cores');
+                updateCard('ram', d.ram, d.ram_available_gb + ' GB free');
+                updateCard('disk', d.disk, d.disk_free_gb + ' GB free');
+                updateCard('swap', d.swap, 'virtual memory');
+                document.getElementById('last-update').textContent = d.last_updated;
+            } catch (e) {
+                document.getElementById('last-update').textContent = 'offline';
+            }
+        }
+
+        // ── Init + update chart ────────────────────────────────
+        async function updateChart() {
+            try {
+                const d = await fetch(API + '/api/history?minutes=120').then(r => r.json());
+                const pts = d.points;
+                if (!pts.length) return;
+
+                // Downsample to max 120 points for performance
+                const step = Math.max(1, Math.floor(pts.length / 120));
+                const sampled = pts.filter((_, i) => i % step === 0);
+
+                document.getElementById('chart-count').textContent = pts.length + ' data points';
+
+                const labels = sampled.map(p => p.t);
+                const cpu = sampled.map(p => p.cpu);
+                const ram = sampled.map(p => p.ram);
+                const disk = sampled.map(p => p.disk);
+
+                if (!chart) {
+                    const ctx = document.getElementById('historyChart').getContext('2d');
+                    chart = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels,
+                            datasets: [
+                                { label: 'CPU', data: cpu, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.07)', borderWidth: 1.5, pointRadius: 0, tension: 0.3, fill: true },
+                                { label: 'RAM', data: ram, borderColor: '#bc8cff', backgroundColor: 'rgba(188,140,255,0.07)', borderWidth: 1.5, pointRadius: 0, tension: 0.3, fill: true },
+                                { label: 'Disk', data: disk, borderColor: '#f0883e', backgroundColor: 'rgba(240,136,62,0.05)', borderWidth: 1.2, pointRadius: 0, tension: 0.1, fill: false },
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            animation: { duration: 400 },
+                            plugins: {
+                                legend: {
+                                    labels: {
+                                        color: '#7d8590',
+                                        font: { family: 'JetBrains Mono', size: 11 },
+                                        boxWidth: 12, boxHeight: 2, usePointStyle: false,
+                                    }
+                                },
+                                tooltip: {
+                                    mode: 'index', intersect: false,
+                                    backgroundColor: '#0d1117',
+                                    borderColor: 'rgba(255,255,255,0.1)',
+                                    borderWidth: 1,
+                                    titleColor: '#7d8590',
+                                    bodyColor: '#e6edf3',
+                                    titleFont: { family: 'JetBrains Mono', size: 10 },
+                                    bodyFont: { family: 'JetBrains Mono', size: 11 },
+                                    callbacks: {
+                                        label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)}%`
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: {
+                                    ticks: {
+                                        color: '#7d8590',
+                                        font: { family: 'JetBrains Mono', size: 9 },
+                                        maxTicksLimit: 8,
+                                    },
+                                    grid: { color: 'rgba(255,255,255,0.04)' },
+                                    border: { color: 'rgba(255,255,255,0.08)' }
+                                },
+                                y: {
+                                    min: 0, max: 105,
+                                    ticks: {
+                                        color: '#7d8590',
+                                        font: { family: 'JetBrains Mono', size: 9 },
+                                        callback: v => v + '%',
+                                        maxTicksLimit: 6,
+                                    },
+                                    grid: { color: 'rgba(255,255,255,0.04)' },
+                                    border: { color: 'rgba(255,255,255,0.08)' }
+                                }
+                            },
+                            interaction: { mode: 'nearest', axis: 'x', intersect: false }
+                        }
+                    });
+                } else {
+                    chart.data.labels = labels;
+                    chart.data.datasets[0].data = cpu;
+                    chart.data.datasets[1].data = ram;
+                    chart.data.datasets[2].data = disk;
+                    chart.update('none'); // no animation on update for smoothness
+                }
+            } catch (e) { console.warn('Chart update failed', e); }
+        }
+
+        // ── Anomaly feed (every 10s) ───────────────────────────
+        async function updateAnomalies() {
+            try {
+                const d = await fetch(API + '/api/anomalies?hours=24').then(r => r.json());
+                const list = document.getElementById('anomaly-list');
+                const count = d.anomalies.length;
+                document.getElementById('anomaly-count').textContent = count + ' in 24h';
+
+                if (!count) {
+                    list.innerHTML = '<div class="empty-state">✓ No anomalies in 24 hours</div>';
+                    return;
+                }
+
+                const icons = { critical: '🔴', high: '🟠', medium: '🟡', low: '🔵' };
+                list.innerHTML = d.anomalies.slice(0, 8).map(a => `
+      <div class="anomaly-item ${a.severity}">
+        <div style="flex:1">
+          <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.2rem">
+            <span class="anomaly-time">${a.time}</span>
+            <span class="anomaly-metric">${a.metric}</span>
+          </div>
+          <div class="anomaly-val ${a.severity}">
+            ${icons[a.severity] || '⚪'} ${a.value.toFixed(1)}% · ${a.severity.toUpperCase()}
+            ${a.zscore ? '· Z=' + a.zscore.toFixed(1) + 'σ' : ''}
+          </div>
+        </div>
+      </div>`).join('');
+            } catch (e) { console.warn('Anomaly update failed', e); }
+        }
+
+        // ── Forecast panel (every 30s) ─────────────────────────
+        async function updateForecasts() {
+            try {
+                const d = await fetch(API + '/api/forecasts').then(r => r.json());
+                const list = document.getElementById('forecast-list');
+
+                if (!d.available || !d.forecasts.length) {
+                    list.innerHTML = '<div class="empty-state">Run main.py to see forecasts</div>';
+                    return;
+                }
+
+                const trendIcon = { rising: '↑', falling: '↓', stable: '→' };
+                const alertLabel = { critical: 'CRITICAL', warning: 'WARNING', normal: 'STABLE' };
+
+                list.innerHTML = d.forecasts.map(f => `
+      <div class="forecast-item">
+        <span class="forecast-name">${f.metric}</span>
+        <div class="forecast-values">
+          <span class="forecast-num" style="color:var(--muted)">${f.in_15min.toFixed(0)}%</span>
+          <span class="forecast-arrow">→</span>
+          <span class="forecast-num">${f.in_30min.toFixed(0)}%</span>
+          <span class="forecast-trend">${trendIcon[f.trend] || '→'}</span>
+        </div>
+        <span class="forecast-alert ${f.alert_level}">
+          ${f.mins_to_critical ? '⚠ ~' + Math.round(f.mins_to_critical) + 'm' : alertLabel[f.alert_level]}
+        </span>
+      </div>`).join('');
+            } catch (e) { console.warn('Forecast update failed', e); }
+        }
+
+        // ── Process table (every 10s) ──────────────────────────
+        async function updateProcesses() {
+            try {
+                const d = await fetch(API + '/api/processes').then(r => r.json());
+                const tbody = document.getElementById('proc-body');
+                if (!d.processes.length) {
+                    tbody.innerHTML = '<tr><td colspan="4" style="color:var(--muted);text-align:center;font-family:var(--mono);font-size:0.78rem;padding:1rem">No processes</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = d.processes.map(p => `
+      <tr>
+        <td class="proc-name">${p.name}</td>
+        <td class="proc-pid">${p.pid}</td>
+        <td class="proc-cpu">${p.cpu.toFixed(1)}%</td>
+        <td class="proc-ram">${p.ram.toFixed(0)} MB</td>
+      </tr>`).join('');
+            } catch (e) { console.warn('Process update failed', e); }
+        }
+
+        // ── Agent log (every 15s) ──────────────────────────────
+        async function updateAgentLog() {
+            try {
+                const d = await fetch(API + '/api/actions').then(r => r.json());
+                const list = document.getElementById('agent-list');
+
+                if (!d.actions.length) {
+                    list.innerHTML = '<div class="empty-state">Agent actions appear here when the crew activates</div>';
+                    return;
+                }
+
+                list.innerHTML = d.actions.map((a, i) => `
+      <div class="agent-item" onclick="this.classList.toggle('open')">
+        <div class="agent-item-header">
+          <span class="agent-time">${a.time}</span>
+          <span class="agent-name">${a.agent}</span>
+          <span class="agent-action-text">${a.action.slice(0, 60)}${a.action.length > 60 ? '…' : ''}</span>
+          <span class="tier-badge tier-${a.tier}">T${a.tier}</span>
+          <span>${a.success ? '✓' : '✗'}</span>
+        </div>
+        <div class="agent-detail">
+          ${a.reason ? '<strong>Reason:</strong> ' + a.reason + '<br>' : ''}
+          ${a.result ? '<strong>Result:</strong> ' + a.result : ''}
+        </div>
+      </div>`).join('');
+            } catch (e) { console.warn('Agent log update failed', e); }
+        }
+
+        // ── Manual actions ─────────────────────────────────────
+        async function runAction(action, btn) {
+            btn.classList.add('loading');
+            btn.textContent = '⏳ Running...';
+            try {
+                const d = await fetch(API + '/api/' + action, { method: 'POST' }).then(r => r.json());
+                toast(d.message || 'Done', d.success ? 'success' : 'error');
+                await updateStatus();
+            } catch (e) {
+                toast('Error: ' + e.message, 'error');
+            } finally {
+                btn.classList.remove('loading');
+                btn.textContent = action === 'clean-temp' ? '🧹 Clean Temp' : '💾 Free Cache';
+            }
+        }
+
+        async function showStats() {
+            const panel = document.getElementById('stats-panel');
+            statsVisible = !statsVisible;
+            if (!statsVisible) { panel.style.display = 'none'; return; }
+            try {
+                const d = await fetch(API + '/api/status').then(r => r.json());
+                panel.innerHTML = `
+      Snapshots collected: <strong style="color:var(--text)">${d.total_snapshots.toLocaleString()}</strong> &nbsp;·&nbsp;
+      Anomalies (24h): <strong style="color:var(--text)">${d.anomalies_24h}</strong> &nbsp;·&nbsp;
+      DB size: <strong style="color:var(--text)">${d.db_size_mb} MB</strong>
+    `;
+                panel.style.display = 'block';
+            } catch (e) { panel.style.display = 'none'; }
+        }
+
+        async function refreshAll() {
+            await Promise.all([
+                updateStatus(),
+                updateChart(),
+                updateAnomalies(),
+                updateForecasts(),
+                updateProcesses(),
+                updateAgentLog(),
+            ]);
+            toast('Dashboard refreshed', 'success');
+        }
+
+        // ── Polling schedule ───────────────────────────────────
+        // Different intervals for different data freshness needs
+        function startPolling() {
+            updateStatus();     // immediate
+            updateChart();
+            updateAnomalies();
+            updateForecasts();
+            updateProcesses();
+            updateAgentLog();
+
+            setInterval(updateStatus, 5000);   // 5s  — live metrics
+            setInterval(updateProcesses, 10000);  // 10s — process list
+            setInterval(updateAnomalies, 15000);  // 15s — anomaly feed
+            setInterval(updateAgentLog, 20000);  // 20s — agent log
+            setInterval(updateChart, 30000);  // 30s — chart (heavier)
+            setInterval(updateForecasts, 60000);  // 60s — forecasts (rarely change)
+        }
+
+        document.addEventListener('DOMContentLoaded', startPolling);
+    </script>
+</body>
+
+</html>
